@@ -19,6 +19,7 @@ Set these values in the hosting platform's secret/environment settings:
 | `GEMINI_FALLBACK_MODELS` | Optional | Comma-separated models tried after transient primary failures. This project verified `gemini-3.5-flash-lite` for function calling and an actual MCP search/menu roundtrip. |
 | `GEMINI_TIMEOUT_MS` | Optional | 1,000–120,000 ms, default 20,000. |
 | `MCP_SERVER_URL` | Optional | Internal URL the agent uses for MCP, for example the backend service's internal `/mcp` URL. |
+| `FRONTEND_URL` | For cross-origin UI | Comma-separated allowed frontend origins (e.g. `https://twiggy-genie.vercel.app`) for CORS. Wildcard `*` is rejected. |
 | `LOG_LEVEL` | Optional | Pino level; use `info` or stricter in production. |
 | `DATASET_DIR` | Optional | Dataset folder for maintenance scripts; not required for serving an already seeded database. |
 
@@ -38,7 +39,7 @@ The recommended edge setup serves the frontend and reverse-proxies these paths t
 - `/mcp` → backend, forwarding `POST`, `GET`, and `DELETE`
 - `/health` → backend
 
-Keep request buffering disabled for `/api/chat` SSE and MCP Streamable HTTP. Configure adequate idle/read timeouts for streaming. The Express app does not enable cross-origin CORS. If a same-origin proxy is not possible, add a deployment-edge allowlist for the exact frontend origin and preserve Authorization headers; do not use wildcard CORS with bearer authentication.
+Keep request buffering disabled for `/api/chat` SSE and MCP Streamable HTTP. Configure adequate idle/read timeouts for streaming. For separate frontend/backend deployments (such as Vercel + Render), set `FRONTEND_URL` on the backend to your exact Vercel origin(s) and set `VITE_API_BASE_URL` on the frontend to your Render backend URL. The backend reflects only allowlisted origins (never `*`), allows `Authorization`, `Content-Type`, `Accept`, and MCP headers, and permits `http://localhost:*` / `http://127.0.0.1:*` only when `NODE_ENV !== 'production'`.
 
 ## Public MCP clients
 
@@ -58,7 +59,7 @@ Use `GET /health` for readiness. It returns 200 only while Mongoose is connected
 ## Current limitations
 
 - No deployment target, domain, TLS certificate, or platform account was configured or used.
-- No CORS middleware is implemented; the documented same-origin reverse proxy is required unless an explicit allowlist is added.
+- Set `FRONTEND_URL` in production when hosting the frontend on a separate origin (e.g. Vercel) from the backend (e.g. Render).
 - The app has no rate limiter for signup/login. Add a distributed rate limit at the edge before public launch.
 - No external payment, restaurant dispatch, or delivery provider is connected; order placement writes an internal order record and uses a deterministic status simulator (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`).
 - Live Gemini MCP roundtrip and the 25-intent evaluation (`13` passed, `12` inconclusive, `0` failed, `0` policy violations) are verified on `gemini-3.5-flash-lite`; `gemini-3.8-flash` remains limited by its 20/day free-tier quota. See `docs/FINAL_EVALUATION_REPORT.md` and `docs/GEMINI_REQUEST_DIAGNOSTIC.md`.

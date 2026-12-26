@@ -95,6 +95,7 @@ export interface AppDependencies {
   conversationStore?: ConversationStore;
   accountStore?: AccountStore;
   mcpServerUrl?: string;
+  allowedOrigins?: string[];
 }
 
 export function createApp(dependencies: AppDependencies = {}) {
@@ -110,6 +111,7 @@ export function createApp(dependencies: AppDependencies = {}) {
   const auth = requireAuth(lookup);
 
   app.disable('x-powered-by');
+  app.use(corsMiddleware(dependencies.allowedOrigins ?? env.FRONTEND_URL, env.NODE_ENV !== 'production'));
   app.use(express.json({ limit: '1mb' }));
   app.use(pinoHttp({ logger }));
   app.get('/health', (_req, res) => {
@@ -290,4 +292,34 @@ function safeChatError(error: unknown) {
   if (error instanceof AgentError || error instanceof GeminiRequestError) return { code: error.code, message: error.message, ...(error.providerStatus === undefined ? {} : { providerStatus: error.providerStatus }), ...(error.providerHint === undefined ? {} : { providerHint: error.providerHint }) };
   if (error instanceof AppError) return { code: error.code, message: error.message };
   return { code: 'INTERNAL_ERROR', message: 'The chat request could not be completed.' };
+}
+
+function isOriginAllowed(origin: string, configuredOrigins: Set<string>, allowLocalhost: boolean): boolean {
+  if (configuredOrigins.has(origin)) return true;
+  if (!allowLocalhost) return false;
+  return /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+}
+
+function corsMiddleware(allowedOrigins: string[], allowLocalhost: boolean): RequestHandler {
+  const configured = new Set(allowedOrigins.map(origin => origin.replace(/\/+$/, '')));
+  return (req, res, next) => {
+    const origin = req.get('origin');
+    if (!origin) { next(); return; }
+    res.vary('Origin');
+    if (!isOriginAllowed(origin, configured, allowLocalhost)) {
+      if (req.method === 'OPTIONS') {
+        res.status(403).json({ error: 'CORS_ORIGIN_FORBIDDEN', message: 'Origin is not allowed' });
+        return;
+      }
+      next();
+      return;
+    }
+    res.setHeader('access-control-allow-origin', origin);
+    res.setHeader('access-control-allow-methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+    res.setHeader('access-control-allow-headers', 'Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version');
+    res.setHeader('access-control-expose-headers', 'Mcp-Session-Id');
+    res.setHeader('access-control-max-age', '600');
+    if (req.method === 'OPTIONS') { res.status(204).end(); return; }
+    next();
+  };
 }

@@ -17,8 +17,21 @@ const schema = z.object({
   GEMINI_MODEL: z.string().trim().min(1).default('gemini-3.8-flash'),
   GEMINI_FALLBACK_MODELS: z.string().default('').transform(value => [...new Set(value.split(',').map(model => model.trim()).filter(Boolean))]),
   GEMINI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(20000),
-  MCP_SERVER_URL: z.preprocess(value => typeof value === 'string' && value.trim() === '' ? undefined : value, z.string().url().optional())
+  MCP_SERVER_URL: z.preprocess(value => typeof value === 'string' && value.trim() === '' ? undefined : value, z.string().url().optional()),
+  FRONTEND_URL: z.string().default('').transform(parseAllowedOrigins)
 });
+
+function parseAllowedOrigins(raw: string): string[] {
+  const entries = raw.split(',').map(item => item.trim()).filter(Boolean);
+  const normalized: string[] = [];
+  for (const entry of entries) {
+    if (entry === '*') throw new Error('FRONTEND_URL must not use wildcard "*"');
+    const url = new URL(entry);
+    if (!['http:', 'https:'].includes(url.protocol)) throw new Error('FRONTEND_URL must use http:// or https://');
+    normalized.push(url.origin);
+  }
+  return [...new Set(normalized)];
+}
 
 export function parseEnvironment(source: NodeJS.ProcessEnv, expectedEnvFile = envFile) {
   const mongoUri = source.MONGODB_URI?.trim();

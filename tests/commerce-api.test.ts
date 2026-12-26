@@ -317,3 +317,36 @@ test('order lifecycle simulator progresses deterministically forward and enforce
   assert.equal(delivered.status, 'DELIVERED');
   assert.deepEqual(delivered.statusHistory.map(h => h.status), ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED']);
 });
+
+test('CORS allows configured FRONTEND_URL and local dev origins while rejecting disallowed origins without wildcard', async () => {
+  const repo = new MemoryRepository();
+  const app = createApp({ repository: repo, allowedOrigins: ['https://twiggy-genie.vercel.app'] });
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise<void>(resolve => server.once('listening', resolve));
+  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const allowedPreflight = await fetch(`${baseUrl}/api/chat`, {
+      method: 'OPTIONS',
+      headers: { origin: 'https://twiggy-genie.vercel.app', 'access-control-request-method': 'POST', 'access-control-request-headers': 'authorization,content-type' }
+    });
+    assert.equal(allowedPreflight.status, 204);
+    assert.equal(allowedPreflight.headers.get('access-control-allow-origin'), 'https://twiggy-genie.vercel.app');
+    assert.match(allowedPreflight.headers.get('access-control-allow-headers') ?? '', /Authorization/);
+
+    const localGet = await fetch(`${baseUrl}/api/restaurants`, { headers: { origin: 'http://localhost:5173' } });
+    assert.equal(localGet.status, 200);
+    assert.equal(localGet.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+
+    const disallowedPreflight = await fetch(`${baseUrl}/api/chat`, {
+      method: 'OPTIONS',
+      headers: { origin: 'https://evil.example.com', 'access-control-request-method': 'POST' }
+    });
+    assert.equal(disallowedPreflight.status, 403);
+    assert.equal(disallowedPreflight.headers.get('access-control-allow-origin'), null);
+
+    const disallowedGet = await fetch(`${baseUrl}/api/restaurants`, { headers: { origin: 'https://evil.example.com' } });
+    assert.equal(disallowedGet.headers.get('access-control-allow-origin'), null);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close(err => err ? reject(err) : resolve()));
+  }
+});
