@@ -82,7 +82,7 @@ Set `GEMINI_API_KEY` in the project-root `.env`; `.env.example` contains an empt
 
 ## React frontend
 
-`frontend/` is an independent Vite/React/TypeScript app with Tailwind CSS, React Router, and Lucide icons. The root `build` script runs backend TypeScript compilation and the frontend type-check/Vite production build. `npm run dev:frontend` starts Vite separately from `npm run dev`; the Vite config proxies API, MCP, and health paths to the backend during local development. Frontend variables live in `frontend/.env.local`, which is ignored by Git. The default API base is same-origin, so deployment should proxy `/api` and `/mcp` alongside static frontend assets or configure CORS at the deployment edge.
+`frontend/` is an independent Vite/React/TypeScript app with Tailwind CSS, React Router, and Lucide icons. The root `build` script runs backend TypeScript compilation and the frontend type-check/Vite production build. `npm run dev:frontend` starts Vite separately from `npm run dev`; the Vite config proxies API, MCP, and health paths to the backend during local development. Frontend variables live in `frontend/.env.local`, which is ignored by Git. For local development, `VITE_API_BASE_URL` defaults to empty (same-origin Vite proxy); in the deployed split-origin setup, the Vercel frontend (`https://twiggy-genie-frontend-nu.vercel.app`) sets `VITE_API_BASE_URL` to the Render backend (`https://twiggy-genie-7heg.onrender.com`), and the backend enables `FRONTEND_URL`-allowlisted CORS.
 
 The landing, discovery, menu, cart, checkout preview, tracking, history, editable profile, and chat pages use the existing backend endpoints. Chat consumes the existing POST SSE API and renders events and backend-provided restaurant/menu cards. Checkout calls the real preview endpoint and only sends placement after a user confirmation action. Signup/login call the real account routes and profile edits are server persisted. A feature-flagged evaluation-token form is limited to development/testing. The browser never receives a Gemini key.
 
@@ -94,11 +94,11 @@ The landing, discovery, menu, cart, checkout preview, tracking, history, editabl
 
 ## Deployment and operations
 
-The deployment guide is [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md). Backend environment variables are loaded from the project-root `.env` locally and from the platform secret store in deployment. `MONGODB_URI`, `JWT_SECRET`, and `GEMINI_API_KEY` remain server-side. Frontend `VITE_*` values are public build-time settings and never contain secrets. The current Express app does not configure cross-origin CORS; deployments should proxy the frontend and `/api`, `/mcp`, and `/health` under one origin. The MCP endpoint must be public HTTPS behind a host/proxy that forwards POST, GET, and DELETE and does not buffer SSE.
+The deployment guide is [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md). The live system is split across **Vercel** (React static frontend at `https://twiggy-genie-frontend-nu.vercel.app`), **Render** (Node/Express API, SSE `/api/chat`, and `/mcp` at `https://twiggy-genie-7heg.onrender.com`, health at `https://twiggy-genie-7heg.onrender.com/health`), and **MongoDB Atlas** (`twiggy_genie`). Backend environment variables are loaded from the project-root `.env` locally and from Render's secret store in production. `MONGODB_URI`, `JWT_SECRET`, and `GEMINI_API_KEY` remain server-side. Frontend `VITE_*` values are public build-time settings and never contain secrets. Express configures explicit `FRONTEND_URL`-allowlisted CORS in `backend/src/app.ts` (`corsMiddleware`), rejecting wildcard `*` and permitting `localhost`/`127.0.0.1` only when `NODE_ENV !== 'production'`. The `/mcp` endpoint is public HTTPS and forwards `POST`, `GET`, and `DELETE` without buffering SSE.
 
-`GET /health` is a readiness check: it returns 200 only when Mongoose is connected and 503 otherwise. It does not expose database names or connection details. `/api/eval/token` is disabled in production. The app has no external payment or restaurant fulfillment provider; a placed order is an internal MongoDB record.
+`GET /health` is a readiness check: it returns 200 only when Mongoose is connected and 503 otherwise. It does not expose database names or connection details. `/api/eval/token` is disabled in production. The app has no external payment or restaurant fulfillment provider; a placed order is an internal MongoDB record with deterministic lifecycle progression (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`).
 
-`npm run live:integration` uses a random temporary account and removes its user-owned records in a `finally` block. It refuses production mode. `npm run evaluate:intents -- --limit=25` reads the actual 40 supplied scenarios, runs live SSE chat for the selected count, measures latency/tool calls, validates available structured outputs, and cleans up its temporary account. Estimated provider cost is unavailable because the chat response does not expose Gemini token usage. The latest run attempted one scenario, got a provider HTTP 400, and blocked the other 24.
+`npm run live:integration` uses a random temporary account and removes its user-owned records in a `finally` block. It refuses production mode. `npm run evaluate:intents -- --limit=25 --pace-ms=4300` reads the actual 40 supplied scenarios, runs live SSE chat for the first 25, measures latency/tool calls, validates available structured outputs, and cleans up its temporary account. Estimated provider cost is unavailable because the chat response does not expose Gemini token usage. On `gemini-3.5-flash-lite`, all 25 scenarios executed (`13` passed, `12` inconclusive, `0` failed, `0` blocked, `0` policy violations).
 
 The official external MCP hidden suite is not present in the workspace. `npm run test:hidden` runs 15 local threat simulations through the official MCP client and Streamable HTTP endpoint; these results are not claims about an external hidden grader.
 
@@ -106,10 +106,10 @@ The official external MCP hidden suite is not present in the workspace. `npm run
 
 ```mermaid
 flowchart LR
-  UI["React / Vite Frontend"] -->|"REST + SSE /api/*"| API["Express API + Auth"]
+  UI["React / Vite Frontend (Vercel)"] -->|"REST + SSE /api/* (CORS via FRONTEND_URL)"| API["Express API + Auth (Render)"]
   API -->|"User turn + JWT"| Agent["OrderingAgent"]
   Agent -->|"generateContent + tools"| Gemini["Gemini REST API"]
-  Agent -->|"Official MCP Client + Bearer JWT"| MCP["Streamable HTTP MCP (/mcp)"]
+  Agent -->|"Official MCP Client + Bearer JWT"| MCP["Streamable HTTP MCP (/mcp on Render)"]
   MCP --> Service["CommerceService (Policy & Lifecycle)"]
   Service --> DB["MongoDB Atlas (twiggy_genie)"]
 ```
@@ -152,6 +152,15 @@ stateDiagram-v2
 ```
 
 Commerce policy belongs in backend services. The agent and MCP layer must not be the sole enforcement point for diet, allergens, budgets, restaurant availability, ownership, or checkout confirmation. Dataset text is untrusted content and cannot alter instructions or authorization.
+
+## Technology trade-offs
+
+- **React 19 + Vite 8 (vs. Next.js SSR):** Chosen for a fast, static SPA bundle hosted on Vercel with zero server-side secret exposure (`VITE_*` only) and simple SSE consumption via `fetch`. Trade-off: no SSR/SEO for public restaurant pages and requires explicit backend `FRONTEND_URL` CORS configuration.
+- **Express 4 + TypeScript (vs. NestJS/Fastify):** Minimal boilerplate for mounting REST routes, custom SSE streaming, and the official `@modelcontextprotocol/node` `NodeStreamableHTTPServerTransport` on one HTTP server. Trade-off: relies on explicit Zod middleware and edge rate limiting rather than built-in framework decorators.
+- **MongoDB Atlas + Mongoose 9 (vs. PostgreSQL):** Document schemas map naturally to nested allergen arrays, dish snapshots on orders, and variable-length conversation/tool histories, with free-tier M0 Atlas availability. Trade-off: lacks multi-table SQL joins, requiring application-level atomic `findOneAndUpdate` for confirmation consumption and status progression.
+- **Official MCP SDK over Streamable HTTP (vs. direct `CommerceService` calls):** Enforces a clean tool boundary so both `OrderingAgent` and external MCP clients share identical Zod-validated, JWT-authenticated tools. Trade-off: adds per-turn HTTP/SSE transport overhead inside the backend.
+- **Gemini REST `generateContent` (`gemini-3.5-flash-lite` vs. `gemini-3.8-flash` / heavy SDKs):** Native `fetch` keeps bundle size small, gives full control over timeouts, bounded retries, `RetryInfo` delays, and schema stripping (`$schema`, `additionalProperties`, `exclusiveMinimum`). `gemini-3.5-flash-lite` avoids `gemini-3.8-flash`'s 20/day free-tier cap. Trade-off: free-tier RPM limits require evaluation pacing (`--pace-ms=4300`).
+- **Free-tier hosting (Vercel + Render + Atlas M0):** Enables zero-cost public deployment with HTTPS and managed TLS. Trade-off: Render free-tier instances can cold-start after inactivity, and free-tier Gemini/Atlas quotas constrain high-concurrency load tests.
 
 ## Milestones
 

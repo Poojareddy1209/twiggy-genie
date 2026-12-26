@@ -9,9 +9,10 @@ Twiggy Genie is a React food-ordering frontend with an Express/TypeScript commer
 
 ## Technology stack
 
-- **Backend:** Node.js 20+, TypeScript, Express 4, Mongoose 9 (MongoDB Atlas), Zod 4, Pino, HS256 JWT + `scrypt` password hashing.
-- **MCP & AI:** `@modelcontextprotocol/server`, `@modelcontextprotocol/node`, `@modelcontextprotocol/client` (Streamable HTTP), Gemini `generateContent` REST API (`gemini-3.5-flash-lite` verified).
+- **Backend:** Node.js 20+, TypeScript, Express 4, Mongoose 9 (MongoDB Atlas), Zod 4, Pino, HS256 JWT + `scrypt` password hashing, `FRONTEND_URL`-allowlisted CORS.
+- **MCP & AI:** `@modelcontextprotocol/server`, `@modelcontextprotocol/node`, `@modelcontextprotocol/client` (Streamable HTTP), Gemini `generateContent` REST API (`gemini-3.5-flash-lite` verified for live function calling and MCP).
 - **Frontend:** React 19, Vite 8, TypeScript, Tailwind CSS 4, React Router 7, Lucide icons, Vitest + Testing Library.
+- **Deployment:** Vercel (frontend), Render (backend + `/mcp`), MongoDB Atlas (database).
 
 ## Requirements
 
@@ -29,7 +30,7 @@ Set `MONGODB_URI` in the project-root `.env` file, beside `package.json`. Both t
 
 `JWT_SECRET` is required and must contain at least 32 characters. Keep it in the ignored `.env`; `.env.example` contains only a placeholder. API tokens are signed with HS256 and expire after one hour.
 
-For AI chat, set `GEMINI_API_KEY` in the project-root `.env`. It is optional for startup and required only by `POST /api/chat`. `GEMINI_MODEL` defaults to `gemini-3.8-flash`; the comma-separated `GEMINI_FALLBACK_MODELS` setting is optional and the example config uses the function-call-verified `gemini-3.5-flash-lite`. `GEMINI_TIMEOUT_MS` defaults to `20000` and is bounded to 1–120 seconds. The provider client retries transient errors at most once per configured model with exponential backoff and jitter, uses Google retry hints when available, and does not retry permanent 4xx request errors. `MCP_SERVER_URL` is optional and defaults to `http://127.0.0.1:<PORT>/mcp`; set it when the MCP endpoint is hosted at another internal URL. The API key is sent from the server in the provider request header and is never returned to clients. The observed Gemini 3.8 daily free-tier quota and the verified fallback workflow are documented in the diagnostic report.
+For AI chat, set `GEMINI_API_KEY` in the project-root `.env`. It is optional for startup and required only by `POST /api/chat`. In `backend/src/config/env.ts` and `.env.example`, `GEMINI_MODEL` defaults to `gemini-3.8-flash` and `GEMINI_FALLBACK_MODELS` is set to `gemini-3.5-flash-lite`; for live deployment and evaluation, `gemini-3.5-flash-lite` is the verified active model because `gemini-3.8-flash` is constrained by its 20/day free-tier quota. `GEMINI_TIMEOUT_MS` defaults to `20000` and is bounded to 1–120 seconds. The provider client retries transient errors at most once per configured model with exponential backoff and jitter, uses Google retry hints when available, and does not retry permanent 4xx request errors. `MCP_SERVER_URL` is optional and defaults to `http://127.0.0.1:<PORT>/mcp`; set it when the MCP endpoint is hosted at another internal URL. `FRONTEND_URL` is a comma-separated list of allowed browser origins for CORS (e.g. `https://twiggy-genie-frontend-nu.vercel.app`); wildcard `*` is rejected. The API key is sent from the server in the provider request header and is never returned to clients. The observed Gemini 3.8 daily free-tier quota and the verified `gemini-3.5-flash-lite` workflow are documented in [docs/GEMINI_REQUEST_DIAGNOSTIC.md](./docs/GEMINI_REQUEST_DIAGNOSTIC.md).
 
 ## Dataset validation and import
 
@@ -62,11 +63,11 @@ npm audit
 
 `npm test` includes an integration test that connects the official MCP TypeScript client to the local Express Streamable HTTP endpoint, initializes the protocol, lists tools, and exercises all eight tools against an in-memory repository loaded from the actual dataset. It does not mutate Atlas data. `npm run test:hidden` runs 15 separately labelled local hidden-test simulations; these are not the external evaluator's hidden suite.
 
-The agent tests inject deterministic mocked Gemini responses and still execute MCP calls through the official client and real Streamable HTTP endpoint. They do not need `GEMINI_API_KEY` or a paid provider request. `npm run test:agent` runs just those tests. Live Gemini behavior was attempted; the current provider response is documented in the evaluation report.
+The agent tests inject deterministic mocked Gemini responses and still execute MCP calls through the official client and real Streamable HTTP endpoint. They do not need `GEMINI_API_KEY` or a paid provider request. `npm run test:agent` runs just those tests. Live Gemini function-calling, MCP roundtrips, and the 25-intent evaluation have been verified on `gemini-3.5-flash-lite` and are documented in [docs/FINAL_EVALUATION_REPORT.md](./docs/FINAL_EVALUATION_REPORT.md).
 
 ## React frontend
 
-Install project dependencies with `npm install`. In one terminal start the Express backend with `npm run dev`; in another start Vite with `npm run dev:frontend`. Vite serves the frontend at `http://127.0.0.1:5173` and proxies `/api`, `/mcp`, and `/health` to `http://127.0.0.1:4000` by default. Set `VITE_PROXY_TARGET` in `frontend/.env.local` if the backend is on another local URL. `VITE_API_BASE_URL` is empty by default so API requests use the same frontend origin; deployed setups should serve the frontend and proxy the API on the same origin, or configure backend CORS separately.
+Install project dependencies with `npm install`. In one terminal start the Express backend with `npm run dev`; in another start Vite with `npm run dev:frontend`. Vite serves the frontend at `http://127.0.0.1:5173` and proxies `/api`, `/mcp`, and `/health` to `http://127.0.0.1:4000` by default. Set `VITE_PROXY_TARGET` in `frontend/.env.local` if the backend is on another local URL. `VITE_API_BASE_URL` is empty by default for local same-origin proxy use; for separate cross-origin hosting (Vercel frontend + Render backend), set `VITE_API_BASE_URL` to the Render backend URL and set `FRONTEND_URL` on the Render backend to the exact Vercel origin(s).
 
 Copy `frontend/.env.example` to `frontend/.env.local`. Keep `VITE_ENABLE_EVAL_LOGIN=false` for normal builds. For local testing only, set it to `true` to show the clearly labelled evaluation-token profile form, then restart Vite. Normal account access uses `POST /api/auth/signup` and `/api/auth/login`; profile preferences use `GET` and `PATCH /api/profile`. The evaluation-token route is disabled in production. The issued JWT is kept in `sessionStorage` and removed when the session ends or the API rejects it. Frontend environment variables are separate from the backend `.env`; never put a Gemini key in a `VITE_` variable.
 
@@ -96,7 +97,7 @@ Run `npm run test:frontend` for Vitest/Testing Library coverage and `npm run bui
 | `GET /api/orders/:id` | Read an order belonging to the token user. |
 | `POST /api/orders/:id/cancel` | Cancel only `PLACED` or `ACCEPTED` orders. |
 
-The user profile's budget and allergens are enforced along with diet classification, restaurant open status, current database prices, cart totals, confirmation ownership, expiry, and replay protection. Order amounts contain the dish subtotal only because the supplied data defines no fees/taxes. No ETA or delivery-state simulator is included in this milestone.
+The user profile's budget and allergens are enforced along with diet classification, restaurant open status, current database prices, cart totals, confirmation ownership, expiry, and replay protection. Order amounts contain the dish subtotal only because the supplied data defines no fees/taxes. Placed orders progress deterministically through `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` via `CommerceService.syncOrderLifecycle` (with `estimatedDeliveryAt` and persisted `statusHistory`); no external payment or restaurant fulfillment service is connected.
 
 Signup requires a valid email, name, and password of at least 10 characters. Login returns the same generic invalid-credentials response for unknown email and incorrect password. Password hashes are excluded from all profile responses. For an evaluation token in development, send `{ "diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500 }` to `/api/eval/token`; it returns 404 in production.
 
@@ -155,13 +156,54 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for collection boundaries and the imple
 
 The requirement-to-evidence tracker is [docs/EVALUATION_COVERAGE.md](./docs/EVALUATION_COVERAGE.md), and the 20-minute evaluator guide is [docs/WALKTHROUGH_AND_SUBMISSION.md](./docs/WALKTHROUGH_AND_SUBMISSION.md). The 15 local MCP simulations are in `tests/hidden/hidden-mcp.test.ts`; they are separate from any external hidden suite. `npm run evaluate:intents -- --limit=25 --pace-ms=4300` runs the first 25 supplied intents against a live API/Gemini service and writes [docs/FINAL_EVALUATION_REPORT.md](./docs/FINAL_EVALUATION_REPORT.md). On `gemini-3.5-flash-lite`, all 25 scenarios executed (`13` passed, `12` inconclusive, `0` failed, `0` blocked, `0` policy violations).
 
+## Test login
+
+No hardcoded demo account credentials are shipped in the repository, and `/api/eval/token` is disabled in production (`NODE_ENV=production` returns `404`). Evaluators can test the live deployed app by creating a disposable account:
+
+1. Open the live frontend: <https://twiggy-genie-frontend-nu.vercel.app>
+2. Click **Get started** (or navigate to `/signup`).
+3. Register with any test email, a password of at least 10 characters, your name, city (e.g. `Bengaluru` or `Hyderabad`), diet (`veg`, `jain`, `eggetarian`, or `nonveg`), and optional allergens/budget/delivery address.
+4. For automated or local API/MCP testing in development mode (`NODE_ENV=development`), `POST /api/auth/signup` or `POST /api/eval/token` issues an HS256 bearer JWT.
+
+## Feature status
+
+### Completed
+- **MongoDB Atlas persistence:** 120 restaurants, 3,000 dishes (25 per restaurant), idempotent dataset validation and seeding.
+- **Commerce REST API & JWT auth:** `scrypt` signup/login, profile `GET`/`PATCH`, restaurant/menu discovery, cart CRUD, server-side price/budget/diet/allergen checks, 5-minute `cartHash`-bound confirmations, high-value (> ₹2,000) renewed confirmation, and cancellation.
+- **Deterministic order lifecycle simulator:** Forward-only progression (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`) with persisted timestamps and cancellation cutoff after `ACCEPTED`.
+- **Streamable HTTP MCP server (`/mcp`):** 8 tools (`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`) using `@modelcontextprotocol/server` and `@modelcontextprotocol/node` with per-request JWT auth.
+- **Gemini ordering agent:** Native `fetch` REST integration, `@modelcontextprotocol/client` tool execution, `functionCall.id` → `functionResponse.id` preservation, JSON Schema sanitization (`$schema`, `additionalProperties`, `exclusiveMinimum`), prompt-injection isolation, and SSE streaming.
+- **React frontend:** Landing, auth, profile, Genie chat (SSE + live tool activity + cards + explicit confirmation UI), discovery, menus, cart, checkout preview, order tracking, history, and light/dark themes.
+- **Live deployment:** Frontend deployed on Vercel, backend + `/mcp` deployed on Render, database hosted on MongoDB Atlas, and `FRONTEND_URL`-allowlisted CORS configured.
+
+### Partial
+- **25-intent live evaluation:** Executed `25/25` scenarios on `gemini-3.5-flash-lite` (`13` passed, `12` inconclusive, `0` failed, `0` blocked, `0` diet/allergen/budget/unauthorized-order/confirmation violations). Some inconclusive scenarios occurred when the model stopped after `search_restaurants` without calling `get_menu`/`preview_order` in a single turn.
+- **Browser UI verification:** Component and SSE interaction tests pass in Vitest (`8/8`), while automated Chrome DevTools inspection was not run locally because `DevToolsActivePort` was unavailable.
+
+### Not implemented
+- **External payment gateway and real restaurant fulfillment:** Placed orders are internal MongoDB records only.
+- **Distributed auth rate limiting:** No Redis/edge rate limiter is built into Express (recommended at the hosting edge).
+
+## AI usage log
+
+- **Runtime AI model & role:** Google Gemini (`gemini-3.5-flash-lite` verified in live evaluation; `gemini-3.8-flash` configured as default in `env.ts` but limited by its 20/day free-tier quota) powers `OrderingAgent` via `POST /v1beta/models/{model}:generateContent`.
+- **MCP function calling:** `OrderingAgent` retrieves the 8 tool definitions from `/mcp` via `client.listTools()`, strips unsupported Draft 2020-12 schema keywords (`$schema`, `additionalProperties`, `exclusiveMinimum`), executes model-selected calls through `client.callTool`, and returns tool outputs in `functionResponse` parts preserving `functionCall.id`.
+- **AI-assisted development:** Coding agents assisted with implementation, Gemini request-shape diagnostics, schema sanitization fixes, order lifecycle simulation, CORS middleware, and documentation audits; all code changes were verified by running the project test suites, TypeScript/Vite builds, and live Atlas/Gemini scripts.
+- **Observed limitations:** Free-tier Gemini keys enforce strict daily and per-minute quotas (`HTTP 429`), requiring `--pace-ms=4300` during the 25-intent evaluation; Gemini usage/cost tokens are not exposed in `/api/chat` responses.
+
 ## Known limitations
 
 - No external payment gateway or restaurant fulfillment provider is connected; orders use an internal MongoDB record and deterministic status simulator (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`).
-- `gemini-3.8-flash` is currently limited by its free-tier daily quota (`20`/day); evaluation uses `gemini-3.5-flash-lite` with RPM pacing.
-- No cross-origin CORS middleware or distributed auth rate limiter is included in Express (use the documented same-origin reverse proxy and edge rate limiting).
-- No public cloud host is deployed yet, and interactive Chrome DevTools browser inspection was not run (see [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md)).
+- `gemini-3.8-flash` is constrained by its free-tier daily quota (`20`/day); live evaluation and deployment use `gemini-3.5-flash-lite` (with `--pace-ms=4300` for batch evaluation).
+- Express relies on `FRONTEND_URL`-allowlisted CORS (no wildcard `*`); no distributed auth rate limiter is built into Express (configure rate limiting at the edge/proxy).
+- Automated Chrome DevTools browser inspection was not run locally due to missing `DevToolsActivePort`.
 
 ## Production deployment
 
-Follow [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md). The project is prepared for deployment but has not been published. Use HTTPS, keep all secrets in the backend host's secret store, and proxy `/api`, `/mcp`, and `/health` through the same public origin as the frontend. The `/health` endpoint returns 503 when the MongoDB connection is down. The workspace `.env` is ignored by Git, but this folder has no `.git` metadata, so tracked-secret history could not be inspected here.
+Twiggy Genie is deployed across:
+
+- **Frontend (Vercel):** <https://twiggy-genie-frontend-nu.vercel.app> (`VITE_API_BASE_URL` pointing to the Render backend, `VITE_ENABLE_EVAL_LOGIN=false`)
+- **Backend & MCP (Render):** `https://twiggy-genie-7heg.onrender.com` (health check: <https://twiggy-genie-7heg.onrender.com/health>, MCP endpoint: `https://twiggy-genie-7heg.onrender.com/mcp`)
+- **Database:** MongoDB Atlas (`twiggy_genie` database)
+
+Backend CORS is configured via `FRONTEND_URL` (set to `https://twiggy-genie-frontend-nu.vercel.app` on Render; wildcard `*` is rejected by `backend/src/config/env.ts`). Follow [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md) for environment variables and rollout checks. Keep all secrets in the host's secret store; `.env` is excluded by `.gitignore`.
